@@ -1,0 +1,113 @@
+"""Adaptadores de loja: sabem adicionar um produto ao carrinho e abrir o carrinho."""
+import re
+from urllib.parse import urlparse
+
+from . import db
+
+
+class Adapter:
+    name = "generic"
+
+    async def ensure_login(self, page):
+        """Tenta logar na loja se houver credenciais configuradas. Melhor esforco."""
+        return
+
+    async def add_to_cart(self, page):
+        raise NotImplementedError
+
+    async def open_cart(self, page):
+        return
+
+
+class EbayAdapter(Adapter):
+    name = "ebay"
+
+    ADD_SELECTORS = [
+        "#atcBtn_btn_1",
+        "[data-testid='x-atc-action'] a",
+        "[data-testid='x-atc-action'] button",
+        "a:has-text('Add to cart')",
+        "button:has-text('Add to cart')",
+        "a:has-text('Adicionar ao carrinho')",
+        "button:has-text('Adicionar ao carrinho')",
+    ]
+
+    async def is_logged_in(self, page):
+        try:
+            await page.goto("https://www.ebay.com/", wait_until="domcontentloaded")
+            # link "Sign in" visivel => nao logado
+            sign_in = page.locator("#gh a:has-text('Sign in'), a:has-text('Entrar')").first
+            return not await sign_in.is_visible(timeout=4000)
+        except Exception:
+            return True  # na duvida, segue o fluxo
+
+    async def ensure_login(self, page):
+        user = db.get_setting("store_user")
+        password = db.get_setting("store_password")
+        if not user or not password:
+            return
+        if await self.is_logged_in(page):
+            return
+        db.log("info", "executor", "Tentando login no eBay com a conta configurada")
+        await page.goto("https://www.ebay.com/signin/", wait_until="domcontentloaded")
+        await page.fill("#userid", user)
+        await page.click("#signin-continue-btn")
+        await page.wait_for_timeout(2000)
+        try:
+            await page.fill("#pass", password, timeout=10000)
+            await page.click("#sgnBt")
+            await page.wait_for_timeout(4000)
+        except Exception:
+            raise RuntimeError(
+                "Login no eBay exigiu verificacao extra (captcha/2FA). "
+                "Use o botao 'Abrir navegador' no console e conclua o login manualmente; "
+                "a sessao fica salva no perfil."
+            )
+
+    async def add_to_cart(self, page):
+        for sel in self.ADD_SELECTORS:
+            loc = page.locator(sel).first
+            try:
+                await loc.wait_for(state="visible", timeout=4000)
+                await loc.click()
+                return
+            except Exception:
+                continue
+        raise RuntimeError("Botao 'Add to cart' nao encontrado na pagina do eBay")
+
+    async def open_cart(self, page):
+        await page.goto("https://cart.ebay.com/", wait_until="domcontentloaded")
+
+
+class GenericAdapter(Adapter):
+    name = "generic"
+
+    TEXT = re.compile(r"(adicionar ao carrinho|add to cart|comprar agora|buy it now)", re.I)
+
+    async def add_to_cart(self, page):
+        for role in ("button", "link"):
+            loc = page.get_by_role(role, name=self.TEXT).first
+            try:
+                await loc.wait_for(state="visible", timeout=5000)
+                await loc.click()
+                return
+            except Exception:
+                continue
+        raise RuntimeError("Nenhum botao de carrinho reconhecido nesta pagina")
+
+    async def open_cart(self, page):
+        host = urlparse(page.url).netloc
+        for path in ("/cart", "/carrinho"):
+            try:
+                await page.goto(f"https://{host}{path}", wait_until="domcontentloaded", timeout=15000)
+                return
+            except Exception:
+                continue
+        # fica na pagina atual (screenshot mostra o estado pos-clique)
+
+
+def get_adapter(url):
+    host = urlparse(url).netloc.lower()
+    if "ebay." in host:
+        return EbayAdapter()
+    return GenericAdapter()

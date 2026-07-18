@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teladgen - Console</title>
+<style>
+  :root {
+    --bg:#0a0b0f; --surface:#101218; --card:#14161d; --card2:#181b24; --border:#232734;
+    --text:#e6e8ef; --muted:#8a90a3; --faint:#5b6070;
+    --accent:#5b8aff; --accent-soft:#1c2740;
+    --ok:#34c07c; --ok-soft:#12291e; --warn:#e2a53c; --warn-soft:#2e2615;
+    --err:#e5605c; --err-soft:#2e1918; --info:#7ea6ff; --info-soft:#182338;
+    --radius:10px;
+  }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; font-family:Inter,'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
+  a { color:var(--info); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+
+  .layout { display:flex; min-height:100vh; }
+
+  /* ---------- sidebar ---------- */
+  aside {
+    width:220px; flex-shrink:0; background:var(--surface); border-right:1px solid var(--border);
+    display:flex; flex-direction:column; position:sticky; top:0; height:100vh;
+  }
+  .brand { display:flex; align-items:center; gap:10px; padding:18px 18px 14px; }
+  .brand .logo {
+    width:30px; height:30px; border-radius:8px; background:linear-gradient(135deg,var(--accent),#8b5bff);
+    display:flex; align-items:center; justify-content:center; font-weight:700; font-size:15px; color:#fff;
+  }
+  .brand b { font-size:15px; }
+  .brand span { display:block; font-size:11px; color:var(--muted); font-weight:400; }
+  aside nav { padding:6px 10px; display:flex; flex-direction:column; gap:2px; }
+  aside nav button {
+    display:flex; align-items:center; gap:10px; width:100%; text-align:left;
+    background:none; border:none; color:var(--muted); padding:9px 12px; border-radius:8px;
+    font-size:13.5px; cursor:pointer; font-family:inherit;
+  }
+  aside nav button:hover { background:var(--card); color:var(--text); }
+  aside nav button.active { background:var(--accent-soft); color:var(--text); }
+  aside nav button.active svg { stroke:var(--accent); }
+  aside nav svg { width:16px; height:16px; stroke:var(--faint); stroke-width:1.8; fill:none; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
+  aside nav button .count {
+    margin-left:auto; font-size:11px; background:var(--warn-soft); color:var(--warn);
+    padding:1px 7px; border-radius:9px;
+  }
+  .side-foot { margin-top:auto; padding:14px 18px; border-top:1px solid var(--border); font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:8px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:7px; background:var(--faint); }
+  .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); } .dot.err { background:var(--err); }
+
+  /* ---------- main ---------- */
+  .content { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .topbar {
+    display:flex; align-items:center; gap:14px; padding:14px 26px;
+    border-bottom:1px solid var(--border); background:var(--surface); position:sticky; top:0; z-index:5;
+  }
+  .topbar h1 { font-size:16px; margin:0; font-weight:600; }
+  .topbar .spacer { flex:1; }
+  main { padding:22px 26px 40px; max-width:1280px; width:100%; }
+
+  .badge { font-size:12px; padding:4px 11px; border-radius:12px; background:var(--card2); color:var(--muted); border:1px solid var(--border); white-space:nowrap; }
+  .badge.ok { background:var(--ok-soft); color:var(--ok); border-color:transparent; }
+  .badge.warn { background:var(--warn-soft); color:var(--warn); border-color:transparent; }
+  .badge.err { background:var(--err-soft); color:var(--err); border-color:transparent; }
+
+  .card { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:18px; margin-bottom:16px; }
+  .card h2 { margin:0 0 14px; font-size:13px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+  .card h2 .right { float:right; text-transform:none; letter-spacing:0; font-weight:400; }
+
+  /* stat tiles */
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin-bottom:16px; }
+  .tile { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px; }
+  .tile .label { font-size:12px; color:var(--muted); margin-bottom:6px; }
+  .tile .value { font-size:26px; font-weight:650; line-height:1; }
+  .tile .sub { font-size:11.5px; color:var(--faint); margin-top:6px; }
+  .tile.t-ok .value { color:var(--ok); } .tile.t-warn .value { color:var(--warn); } .tile.t-err .value { color:var(--err); }
+
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:980px){ .grid2 { grid-template-columns:1fr; } aside { width:64px; } aside .brand b, aside .brand span, aside nav button .txt, aside nav .count, .side-foot { display:none; } }
+
+  /* chart */
+  .chart-wrap { position:relative; }
+  .chart-tip {
+    position:absolute; pointer-events:none; background:#1f2330; border:1px solid var(--border);
+    border-radius:6px; padding:5px 9px; font-size:12px; display:none; z-index:3; white-space:nowrap;
+    box-shadow:0 4px 14px rgba(0,0,0,.4);
+  }
+  .chart-tip b { color:var(--text); } .chart-tip span { color:var(--muted); }
+  .chart-empty { color:var(--faint); font-size:13px; padding:32px 0; text-align:center; }
+
+  /* forms */
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  label.check { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text); margin:10px 0; cursor:pointer; }
+  input[type=text], input[type=password], select, textarea {
+    width:100%; max-width:480px; background:var(--bg); border:1px solid var(--border); border-radius:7px;
+    color:var(--text); padding:8px 11px; font-size:13.5px; font-family:inherit;
+  }
+  input:focus, select:focus, textarea:focus { outline:none; border-color:var(--accent); }
+  textarea { max-width:640px; }
+  select { width:auto; }
+  input[type=checkbox] { accent-color:var(--accent); width:15px; height:15px; }
+
+  button.btn {
+    background:var(--accent); color:#fff; border:none; border-radius:7px; padding:8px 16px;
+    font-size:13.5px; cursor:pointer; font-family:inherit; font-weight:500;
+  }
+  button.btn:hover { filter:brightness(1.1); }
+  button.btn.secondary { background:var(--card2); color:var(--text); border:1px solid var(--border); }
+  button.btn.small { padding:4px 10px; font-size:12px; }
+  button.btn.green { background:var(--ok); } button.btn.red { background:var(--err); }
+  button.btn:disabled { opacity:.5; cursor:default; }
+
+  /* tables */
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--border); vertical-align:middle; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  tr:last-child td { border-bottom:none; }
+  tr:hover td { background:rgba(255,255,255,.015); }
+  .status-pill { font-size:11px; padding:2px 9px; border-radius:10px; white-space:nowrap; }
+  .st-pending { background:var(--card2); color:var(--muted); border:1px solid var(--border); }
+  .st-running { background:var(--warn-soft); color:var(--warn); }
+  .st-awaiting_approval { background:var(--info-soft); color:var(--info); }
+  .st-sent { background:var(--ok-soft); color:var(--ok); }
+  .st-failed { background:var(--err-soft); color:var(--err); }
+  .muted { color:var(--muted); font-size:12px; }
+  .err-txt { color:var(--err); font-size:11.5px; margin-top:3px; max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  /* filter chips */
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
+  .chips button {
+    background:var(--card2); border:1px solid var(--border); color:var(--muted); border-radius:14px;
+    padding:4px 13px; font-size:12.5px; cursor:pointer; font-family:inherit;
+  }
+  .chips button.active { background:var(--accent-soft); color:var(--text); border-color:var(--accent); }
+
+  /* logs */
+  .log-toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  .log-box { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:10px 12px; max-height:560px; overflow:auto; }
+  .log-line { font-family:Consolas,'Cascadia Mono',monospace; font-size:12px; padding:2.5px 0; color:var(--muted); }
+  .log-line .src { color:var(--faint); }
+  .log-line.log-info { color:#aeb4c6; }
+  .log-line.log-warn { color:var(--warn); }
+  .log-line.log-error { color:var(--err); }
+
+  .chat-item { display:flex; align-items:center; gap:9px; padding:6px 4px; font-size:13.5px; border-bottom:1px solid var(--border); }
+  .chat-item:last-child { border-bottom:none; }
+  #dialogs { max-height:380px; overflow:auto; margin:12px 0; }
+
+  /* modal + toasts */
+  #shot-modal { position:fixed; inset:0; background:rgba(0,0,0,.78); display:none; align-items:center; justify-content:center; z-index:50; }
+  #shot-modal img { max-width:90vw; max-height:90vh; border:1px solid var(--border); border-radius:8px; }
+  #toasts { position:fixed; right:20px; bottom:20px; display:flex; flex-direction:column; gap:8px; z-index:60; }
+  .toast {
+    background:#1f2330; border:1px solid var(--border); border-left:3px solid var(--accent);
+    border-radius:8px; padding:10px 16px; font-size:13px; box-shadow:0 6px 20px rgba(0,0,0,.45);
+    animation:slidein .18s ease-out;
+  }
+  .toast.err { border-left-color:var(--err); }
+  .toast.ok { border-left-color:var(--ok); }
+  @keyframes slidein { from { transform:translateY(8px); opacity:0; } to { transform:none; opacity:1; } }
+  .hidden { display:none !important; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; font-size:13px; }
+  .kv .k { color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="layout">
+
+<aside>
+  <div class="brand">
+    <div class="logo">T</div>
+    <div><b>Teladgen</b><span>console de administracao</span></div>
+  </div>
+  <nav id="side-nav">
+    <button data-view="dashboard" class="active">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
+      <span class="txt">Dashboard</span>
+    </button>
+    <button data-view="tarefas">
+      <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>
+      <span class="txt">Tarefas</span><span class="count hidden" id="nav-approvals"></span>
+    </button>
+    <button data-view="telegram">
+      <svg viewBox="0 0 24 24"><path d="M22 3L2 10.5l6.5 2.5M22 3l-4 18-7.5-8M22 3L8.5 13v6l3-4"/></svg>
+      <span class="txt">Telegram</span>
+    </button>
+    <button data-view="config">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.09a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/></svg>
+      <span class="txt">Configuracao</span>
+    </button>
+    <button data-view="logs">
+      <svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+      <span class="txt">Logs</span>
+    </button>
+  </nav>
+  <div class="side-foot">
+    <div><span class="dot" id="dot-tg"></span><span id="foot-tg">Telegram</span></div>
+    <div><span class="dot" id="dot-exec"></span><span id="foot-exec">Executor</span></div>
+  </div>
+</aside>
+
+<div class="content">
+  <div class="topbar">
+    <h1 id="page-title">Dashboard</h1>
+    <div class="spacer"></div>
+    <span id="tg-badge" class="badge">Telegram: ...</span>
+    <span id="exec-badge" class="badge">Executor: ...</span>
+    <button class="btn small" id="monitor-btn" onclick="toggleMonitor()">Monitor</button>
+  </div>
+  <main>
+
+  <!-- ============ DASHBOARD ============ -->
+  <section id="view-dashboard">
+    <div class="tiles" id="tiles"></div>
+    <div class="card">
+      <h2>Atividade - tarefas criadas por hora (ultimas 24h)</h2>
+      <div class="chart-wrap" id="chart-wrap">
+        <div id="chart"></div>
+        <div class="chart-tip" id="chart-tip"></div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Tarefas recentes <span class="right"><a href="#" onclick="show('tarefas');return false">ver todas</a></span></h2>
+        <table><tbody id="dash-tasks"></tbody></table>
+        <div id="dash-tasks-empty" class="chart-empty hidden">Nenhuma tarefa ainda. Teste um link na aba Tarefas.</div>
+      </div>
+      <div>
+        <div class="card">
+          <h2>Sistema</h2>
+          <div class="kv" id="sys-kv"></div>
+        </div>
+        <div class="card">
+          <h2>Ultimos erros</h2>
+          <div id="dash-errors" class="log-box" style="max-height:180px"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ TAREFAS ============ -->
+  <section id="view-tarefas" class="hidden">
+    <div class="card">
+      <h2>Testar um link manualmente</h2>
+      <div style="display:flex; gap:8px; max-width:680px;">
+        <input type="text" id="test-url" placeholder="https://www.ebay.com/itm/..." onkeydown="if(event.key==='Enter')runTest()">
+        <button class="btn" onclick="runTest()">Testar</button>
+      </div>
+      <p class="muted">Cria uma tarefa sem grupo de origem: o executor adiciona ao carrinho e gera o screenshot (sem envio ao Telegram).</p>
+    </div>
+    <div class="card">
+      <h2>Fila de tarefas <span class="right muted" id="tasks-count"></span></h2>
+      <div class="chips" id="task-chips">
+        <button data-f="" class="active">Todas</button>
+        <button data-f="pending">Pendentes</button>
+        <button data-f="running">Executando</button>
+        <button data-f="awaiting_approval">Aguardando aprovacao</button>
+        <button data-f="sent">Enviadas</button>
+        <button data-f="failed">Falhas</button>
+      </div>
+      <table>
+        <thead><tr><th>#</th><th>Quando</th><th>Origem</th><th>Link</th><th>Status</th><th style="text-align:right">Acoes</th></tr></thead>
+        <tbody id="tasks-body"></tbody>
+      </table>
+      <div id="tasks-empty" class="chart-empty hidden">Nenhuma tarefa com esse filtro.</div>
+    </div>
+  </section>
+
+  <!-- ============ TELEGRAM ============ -->
+  <section id="view-telegram" class="hidden">
+    <div class="grid2">
+      <div class="card">
+        <h2>Login no Telegram</h2>
+        <p class="muted" id="tg-stage-msg"></p>
+        <button class="btn" onclick="sendCode()">1. Enviar codigo por SMS/app</button>
+        <label>Codigo recebido</label>
+        <input type="text" id="tg-code" style="max-width:180px">
+        <label>Senha 2FA (se tiver)</label>
+        <input type="password" id="tg-password" style="max-width:180px">
+        <div style="margin-top:12px; display:flex; gap:8px;">
+          <button class="btn green" onclick="signIn()">2. Entrar</button>
+          <button class="btn red" onclick="tgLogout()">Sair da sessao</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Monitoramento</h2>
+        <p class="muted">O monitor escuta os grupos marcados e cria tarefas quando um link de produto e postado.</p>
+        <div style="display:flex; gap:8px;">
+          <button class="btn green" onclick="post('/api/monitor/start').then(()=>{toast('Monitor iniciado','ok');refresh()})">Iniciar monitor</button>
+          <button class="btn red" onclick="post('/api/monitor/stop').then(()=>{toast('Monitor pausado');refresh()})">Pausar monitor</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Grupos monitorados <span class="right muted" id="dialogs-count"></span></h2>
+      <p class="muted">Marque os grupos onde os links de produto sao postados. Vazio = todos os grupos.</p>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button class="btn secondary" onclick="loadDialogs()">Carregar meus grupos</button>
+        <input type="text" id="dialog-search" placeholder="Filtrar grupos..." style="max-width:240px" oninput="renderDialogs()">
+      </div>
+      <div id="dialogs"></div>
+      <button class="btn" onclick="saveMonitored()">Salvar grupos monitorados</button>
+    </div>
+  </section>
+
+  <!-- ============ CONFIG ============ -->
+  <section id="view-config" class="hidden">
+    <div class="grid2">
+      <div class="card">
+        <h2>Telegram (conta de usuario)</h2>
+        <label>API ID (my.telegram.org)</label>
+        <input type="text" id="s-api_id">
+        <label>API Hash</label>
+        <input type="password" id="s-api_hash">
+        <label>Telefone (+55...)</label>
+        <input type="text" id="s-phone">
+      </div>
+      <div class="card">
+        <h2>Envio ao grupo</h2>
+        <label>Legenda do screenshot</label>
+        <input type="text" id="s-caption">
+        <label class="check"><input type="checkbox" id="s-reply_to_message"> Responder a mensagem original</label>
+        <label class="check"><input type="checkbox" id="s-auto_send"> Envio automatico (sem aprovacao manual)</label>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Loja (eBay)</h2>
+        <label>Usuario / e-mail da loja</label>
+        <input type="text" id="s-store_user">
+        <label>Senha da loja</label>
+        <input type="password" id="s-store_password">
+        <p class="muted">Guardada apenas localmente (data/app.db). Se o eBay pedir captcha/2FA, use o login manual - a sessao fica salva no perfil do navegador.</p>
+      </div>
+      <div class="card">
+        <h2>Navegador</h2>
+        <label class="check"><input type="checkbox" id="s-headless"> Headless (janela invisivel)</label>
+        <button class="btn secondary" onclick="openBrowser()">Abrir navegador para login manual na loja</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Filtro de links</h2>
+      <label>Dominios aceitos (um por linha)</label>
+      <textarea id="s-allowed_domains" rows="5"></textarea>
+    </div>
+    <button class="btn" onclick="saveSettings()">Salvar configuracoes</button>
+  </section>
+
+  <!-- ============ LOGS ============ -->
+  <section id="view-logs" class="hidden">
+    <div class="card">
+      <h2>Logs <span class="right muted" id="logs-count"></span></h2>
+      <div class="log-toolbar">
+        <select id="log-level" onchange="renderLogs()">
+          <option value="">Todos os niveis</option>
+          <option value="info">info</option>
+          <option value="warn">warn</option>
+          <option value="error">error</option>
+        </select>
+        <select id="log-source" onchange="renderLogs()"><option value="">Todas as origens</option></select>
+        <input type="text" id="log-search" placeholder="Buscar..." style="max-width:240px" oninput="renderLogs()">
+        <label class="check" style="margin:0"><input type="checkbox" id="log-auto" checked> Atualizar automaticamente</label>
+      </div>
+      <div class="log-box" id="logs-body"></div>
+    </div>
+  </section>
+
+  </main>
+</div>
+</div>
+
+<div id="shot-modal" onclick="this.style.display='none'"><img id="shot-img"></div>
+<div id="toasts"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const TITLES = { dashboard:'Dashboard', tarefas:'Tarefas', telegram:'Telegram', config:'Configuracao', logs:'Logs' };
+const ST_LABEL = { pending:'pendente', running:'executando', awaiting_approval:'aguardando aprovacao', sent:'enviada', failed:'falhou' };
+let currentView = 'dashboard';
+let monitoredChats = [], dialogsCache = [], logsCache = [], taskFilter = '', monitorOn = false;
+
+/* ---------- infra ---------- */
+async function get(url) { const r = await fetch(url); if (!r.ok) throw new Error((await r.json().catch(()=>({}))).detail || ('Erro ' + r.status)); return r.json(); }
+async function post(url, body) {
+  const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : null });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(data.detail || 'Erro ' + r.status, 'err'); throw new Error(data.detail); }
+  return data;
+}
+function toast(msg, kind) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+  el.textContent = msg;
+  $('toasts').appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmtWhen(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay ? d.toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'})
+                 : d.toLocaleDateString('pt-BR', {day:'2-digit',month:'2-digit'}) + ' ' + d.toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'});
+}
+
+/* ---------- navegacao ---------- */
+document.querySelectorAll('#side-nav button').forEach(b => b.onclick = () => show(b.dataset.view));
+function show(view) {
+  currentView = view;
+  document.querySelectorAll('#side-nav button').forEach(x => x.classList.toggle('active', x.dataset.view === view));
+  document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+  $('view-' + view).classList.remove('hidden');
+  $('page-title').textContent = TITLES[view];
+  loadView(view);
+}
+function loadView(view) {
+  if (view === 'dashboard') { loadStats(); loadTasks(); }
+  if (view === 'tarefas') loadTasks();
+  if (view === 'logs') loadLogs();
+}
+
+/* ---------- status ---------- */
+async function refresh() {
+  try {
+    const st = await get('/api/status');
+    const tg = st.telegram;
+    const badge = $('tg-badge');
+    badge.className = 'badge';
+    let dotCls = 'warn', footTxt = tg.stage;
+    if (tg.stage === 'conectado') {
+      badge.classList.add('ok'); dotCls = 'ok';
+      badge.textContent = 'Telegram: ' + (tg.user || 'conectado') + (tg.monitoring ? ' (monitorando)' : ' (pausado)');
+      footTxt = tg.user || 'conectado';
+    } else if (tg.stage === 'sem_credenciais') {
+      badge.classList.add('warn'); badge.textContent = 'Telegram: configure api_id/api_hash'; footTxt = 'sem credenciais';
+    } else if (String(tg.stage).startsWith('erro')) {
+      badge.classList.add('err'); dotCls = 'err'; badge.textContent = 'Telegram: erro'; footTxt = 'erro';
+    } else {
+      badge.classList.add('warn'); badge.textContent = 'Telegram: ' + String(tg.stage).replace(/_/g, ' ');
+    }
+    $('dot-tg').className = 'dot ' + dotCls;
+    $('foot-tg').textContent = 'Telegram: ' + footTxt;
+    $('tg-stage-msg').textContent = 'Estado atual: ' + tg.stage;
+
+    const eb = $('exec-badge');
+    eb.className = 'badge ' + (st.executor.running ? 'ok' : 'err');
+    eb.textContent = 'Executor: ' + (st.executor.running ? 'rodando' : 'parado');
+    $('dot-exec').className = 'dot ' + (st.executor.running ? 'ok' : 'err');
+    $('foot-exec').textContent = 'Executor: ' + (st.executor.running ? 'rodando' : 'parado');
+
+    monitorOn = !!tg.monitoring;
+    const mb = $('monitor-btn');
+    mb.textContent = monitorOn ? 'Pausar monitor' : 'Iniciar monitor';
+    mb.className = 'btn small ' + (monitorOn ? 'red' : 'green');
+    window._lastStatus = st;
+  } catch (e) { /* servidor reiniciando */ }
+}
+async function toggleMonitor() {
+  if (monitorOn) { await post('/api/monitor/stop'); toast('Monitor pausado'); }
+  else { await post('/api/monitor/start'); toast('Monitor iniciado', 'ok'); }
+  refresh();
+}
+
+/* ---------- dashboard ---------- */
+async function loadStats() {
+  let s;
+  try { s = await get('/api/stats'); } catch (e) { return; }
+  const b = s.by_status || {};
+  const tiles = [
+    { label:'Tarefas (total)', value:s.total, sub:(s.hourly.reduce((a,x)=>a+x,0)) + ' nas ultimas 24h' },
+    { label:'Enviadas ao grupo', value:b.sent || 0, cls:'t-ok', sub:s.sent_24h + ' nas ultimas 24h' },
+    { label:'Aguardando aprovacao', value:b.awaiting_approval || 0, cls:(b.awaiting_approval ? 't-warn' : '') },
+    { label:'Na fila / executando', value:(b.pending || 0) + (b.running || 0) },
+    { label:'Falhas', value:b.failed || 0, cls:(b.failed ? 't-err' : ''), sub:s.errors_24h + ' erros no log em 24h' },
+  ];
+  $('tiles').innerHTML = tiles.map(t =>
+    `<div class="tile ${t.cls || ''}"><div class="label">${t.label}</div><div class="value">${t.value}</div>${t.sub !== undefined ? `<div class="sub">${t.sub}</div>` : ''}</div>`
+  ).join('');
+  const nav = $('nav-approvals');
+  if (b.awaiting_approval) { nav.textContent = b.awaiting_approval; nav.classList.remove('hidden'); }
+  else nav.classList.add('hidden');
+  renderChart(s);
+  renderSystem();
+  loadDashErrors();
+}
+
+function renderChart(s) {
+  const wrap = $('chart'), hourly = s.hourly, n = hourly.length;
+  const max = Math.max(...hourly);
+  if (max === 0) { wrap.innerHTML = '<div class="chart-empty">Sem atividade nas ultimas 24h.</div>'; return; }
+  const W = Math.max(wrap.clientWidth || 600, 320), H = 170, padL = 26, padB = 20, padT = 8;
+  const plotW = W - padL - 6, plotH = H - padT - padB;
+  const yMax = Math.max(max, 2);
+  const slot = plotW / n, barW = Math.max(slot - 2, 3);
+  const since = s.since;
+  let svg = `<svg width="${W}" height="${H}" role="img" aria-label="Tarefas criadas por hora">`;
+  // grid recessivo: 0, meio, topo
+  for (const f of [0, 0.5, 1]) {
+    const y = padT + plotH - f * plotH;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W-6}" y2="${y}" stroke="#232734" stroke-width="1"/>`;
+    svg += `<text x="${padL-6}" y="${y+4}" fill="#5b6070" font-size="10" text-anchor="end">${Math.round(f*yMax)}</text>`;
+  }
+  for (let i = 0; i < n; i++) {
+    const v = hourly[i];
+    const x = padL + i * slot + (slot - barW) / 2;
+    const h = v / yMax * plotH;
+    const y = padT + plotH - h;
+    if (v > 0) {
+      const r = Math.min(4, barW / 2, h);
+      svg += `<path d="M${x},${y+h} V${y+r} Q${x},${y} ${x+r},${y} H${x+barW-r} Q${x+barW},${y} ${x+barW},${y+r} V${y+h} Z" fill="#5b8aff"/>`;
+    }
+    // rotulos de hora a cada 6 posicoes
+    if (i % 6 === 0 || i === n - 1) {
+      const hr = new Date((since + i * 3600) * 1000).getHours();
+      svg += `<text x="${x + barW/2}" y="${H-5}" fill="#5b6070" font-size="10" text-anchor="middle">${String(hr).padStart(2,'0')}h</text>`;
+    }
+    // alvo de hover: coluna inteira
+    svg += `<rect x="${padL + i*slot}" y="${padT}" width="${slot}" height="${plotH}" fill="transparent" data-i="${i}" data-v="${v}" class="bar-hit"/>`;
+  }
+  svg += '</svg>';
+  wrap.innerHTML = svg;
+  const tip = $('chart-tip');
+  wrap.querySelectorAll('.bar-hit').forEach(r => {
+    r.addEventListener('mousemove', (ev) => {
+      const i = +r.dataset.i, v = +r.dataset.v;
+      const d = new Date((since + i * 3600) * 1000);
+      const hr = String(d.getHours()).padStart(2, '0');
+      tip.innerHTML = `<b>${v}</b> <span>tarefa${v === 1 ? '' : 's'} - ${hr}:00 as ${hr}:59</span>`;
+      const box = $('chart-wrap').getBoundingClientRect();
+      tip.style.left = Math.min(ev.clientX - box.left + 12, box.width - 170) + 'px';
+      tip.style.top = (ev.clientY - box.top - 34) + 'px';
+      tip.style.display = 'block';
+    });
+    r.addEventListener('mouseleave', () => tip.style.display = 'none');
+  });
+}
+
+function renderSystem() {
+  const st = window._lastStatus || {};
+  const tg = st.telegram || {};
+  const nGroups = monitoredChats.length;
+  const auto = $('s-auto_send').checked, headless = $('s-headless').checked;
+  $('sys-kv').innerHTML = [
+    ['Conta Telegram', tg.user ? escapeHtml(tg.user) : '<span class="muted">' + escapeHtml(tg.stage || '...') + '</span>'],
+    ['Monitor', tg.monitoring ? '<span style="color:var(--ok)">ativo</span>' : '<span style="color:var(--warn)">pausado</span>'],
+    ['Executor', (st.executor && st.executor.running) ? '<span style="color:var(--ok)">rodando</span>' : '<span style="color:var(--err)">parado</span>'],
+    ['Grupos monitorados', nGroups ? nGroups : 'todos'],
+    ['Envio automatico', auto ? 'sim' : 'nao (aprovacao manual)'],
+    ['Navegador', headless ? 'headless' : 'com janela'],
+  ].map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join('');
+}
+
+async function loadDashErrors() {
+  const logs = await get('/api/logs?limit=200').catch(() => []);
+  const errs = logs.filter(l => l.level === 'error').slice(0, 8);
+  $('dash-errors').innerHTML = errs.length
+    ? errs.map(logLine).join('')
+    : '<div class="muted">Nenhum erro recente.</div>';
+}
+
+/* ---------- tarefas ---------- */
+document.querySelectorAll('#task-chips button').forEach(b => b.onclick = () => {
+  taskFilter = b.dataset.f;
+  document.querySelectorAll('#task-chips button').forEach(x => x.classList.toggle('active', x === b));
+  loadTasks();
+});
+
+function taskActions(t) {
+  const shot = t.screenshot ? `<button class="btn small secondary" onclick="showShot(${t.id})">Ver foto</button>` : '';
+  const approve = (t.status === 'awaiting_approval' && t.chat_id) ? `<button class="btn small green" onclick="post('/api/tasks/${t.id}/approve').then(()=>{toast('Enviado ao grupo','ok');loadTasks();loadStats()})">Enviar ao grupo</button>` : '';
+  const retry = (t.status === 'failed' || t.status === 'awaiting_approval') ? `<button class="btn small secondary" onclick="post('/api/tasks/${t.id}/retry').then(loadTasks)">Refazer</button>` : '';
+  const del = `<button class="btn small red" onclick="delTask(${t.id})">X</button>`;
+  return `${shot} ${approve} ${retry} ${del}`;
+}
+
+async function loadTasks() {
+  const tasks = await get('/api/tasks').catch(() => []);
+  window._tasks = tasks;
+
+  // tabela completa (aba Tarefas)
+  const filtered = taskFilter ? tasks.filter(t => t.status === taskFilter) : tasks;
+  $('tasks-count').textContent = filtered.length + ' de ' + tasks.length;
+  const tbody = $('tasks-body');
+  tbody.innerHTML = filtered.map(t => {
+    const link = t.final_url || t.url;
+    const err = t.error ? `<div class="err-txt" title="${escapeHtml(t.error)}">${escapeHtml(t.error)}</div>` : '';
+    return `<tr>
+      <td>${t.id}</td><td class="muted">${fmtWhen(t.created_at)}</td><td>${escapeHtml(t.chat_title || 'teste manual')}</td>
+      <td><a href="${escapeHtml(link)}" target="_blank" title="${escapeHtml(link)}">${escapeHtml(link.length > 52 ? link.slice(0, 52) + '...' : link)}</a></td>
+      <td><span class="status-pill st-${t.status}">${ST_LABEL[t.status] || t.status}</span>${err}</td>
+      <td style="text-align:right; white-space:nowrap">${taskActions(t)}</td></tr>`;
+  }).join('');
+  $('tasks-empty').classList.toggle('hidden', filtered.length > 0);
+
+  // mini tabela do dashboard
+  const recent = tasks.slice(0, 8);
+  $('dash-tasks').innerHTML = recent.map(t => `<tr>
+    <td class="muted">${fmtWhen(t.created_at)}</td>
+    <td>${escapeHtml(t.chat_title || 'teste')}</td>
+    <td><span class="status-pill st-${t.status}">${ST_LABEL[t.status] || t.status}</span></td>
+    <td style="text-align:right">${(t.status === 'awaiting_approval' && t.chat_id) ? `<button class="btn small green" onclick="post('/api/tasks/${t.id}/approve').then(()=>{toast('Enviado','ok');loadTasks();loadStats()})">Enviar</button>` : ''}</td>
+  </tr>`).join('');
+  $('dash-tasks-empty').classList.toggle('hidden', recent.length > 0);
+}
+
+async function delTask(id) {
+  if (!confirm('Excluir a tarefa ' + id + '?')) return;
+  await fetch('/api/tasks/' + id, { method:'DELETE' });
+  loadTasks(); loadStats();
+}
+function showShot(id) { $('shot-img').src = '/api/tasks/' + id + '/screenshot?ts=' + Date.now(); $('shot-modal').style.display = 'flex'; }
+async function runTest() {
+  const url = $('test-url').value.trim();
+  if (!url) return;
+  await post('/api/tasks/test', { url });
+  $('test-url').value = '';
+  toast('Tarefa de teste criada', 'ok');
+  loadTasks(); loadStats();
+}
+
+/* ---------- telegram ---------- */
+async function sendCode() { await post('/api/telegram/send_code'); toast('Codigo enviado - veja seu Telegram/SMS', 'ok'); refresh(); }
+async function signIn() {
+  const res = await post('/api/telegram/sign_in', { code: $('tg-code').value.trim(), password: $('tg-password').value || null });
+  if (res.stage === 'aguardando_senha') toast('Conta tem 2FA: preencha a senha e clique Entrar de novo', 'err');
+  else toast('Conectado ao Telegram', 'ok');
+  refresh();
+}
+async function tgLogout() { if (confirm('Encerrar a sessao do Telegram?')) { await post('/api/telegram/logout'); toast('Sessao encerrada'); refresh(); } }
+
+async function loadDialogs() {
+  dialogsCache = await get('/api/telegram/dialogs').catch(e => { toast(String(e.message || e), 'err'); return []; });
+  renderDialogs();
+}
+function renderDialogs() {
+  const q = ($('dialog-search').value || '').toLowerCase();
+  const list = dialogsCache.filter(d => !q || d.title.toLowerCase().includes(q));
+  const el = $('dialogs');
+  $('dialogs-count').textContent = dialogsCache.length ? (monitoredChats.length + ' marcados de ' + dialogsCache.length) : '';
+  if (!dialogsCache.length) { el.innerHTML = '<p class="muted">Nenhum grupo carregado (faca login e clique em "Carregar meus grupos").</p>'; return; }
+  el.innerHTML = list.map(d => {
+    const checked = monitoredChats.includes(d.id) ? 'checked' : '';
+    return `<div class="chat-item"><input type="checkbox" data-chat="${d.id}" ${checked} onchange="syncMonitored()"> ${escapeHtml(d.title)} <span class="muted">(${d.id})</span></div>`;
+  }).join('');
+}
+function syncMonitored() {
+  const visible = new Set([...document.querySelectorAll('#dialogs input')].map(x => parseInt(x.dataset.chat)));
+  const checkedVisible = [...document.querySelectorAll('#dialogs input:checked')].map(x => parseInt(x.dataset.chat));
+  monitoredChats = monitoredChats.filter(id => !visible.has(id)).concat(checkedVisible);
+  $('dialogs-count').textContent = monitoredChats.length + ' marcados de ' + dialogsCache.length;
+}
+async function saveMonitored() {
+  await post('/api/settings', { settings: { monitored_chats: JSON.stringify(monitoredChats) } });
+  toast('Grupos salvos: ' + (monitoredChats.length || 'todos'), 'ok');
+}
+
+/* ---------- config ---------- */
+async function loadSettings() {
+  const s = await get('/api/settings');
+  for (const key of ['api_id','api_hash','phone','caption','store_user','store_password']) {
+    if ($('s-' + key)) $('s-' + key).value = s[key] || '';
+  }
+  $('s-auto_send').checked = s.auto_send === '1';
+  $('s-headless').checked = s.headless === '1';
+  $('s-reply_to_message').checked = s.reply_to_message === '1';
+  try { $('s-allowed_domains').value = JSON.parse(s.allowed_domains || '[]').join('\n'); } catch { $('s-allowed_domains').value = ''; }
+  try { monitoredChats = JSON.parse(s.monitored_chats || '[]'); } catch { monitoredChats = []; }
+}
+async function saveSettings() {
+  const settings = {
+    api_id: $('s-api_id').value.trim(),
+    api_hash: $('s-api_hash').value.trim(),
+    phone: $('s-phone').value.trim(),
+    caption: $('s-caption').value,
+    store_user: $('s-store_user').value.trim(),
+    store_password: $('s-store_password').value,
+    auto_send: $('s-auto_send').checked ? '1' : '0',
+    headless: $('s-headless').checked ? '1' : '0',
+    reply_to_message: $('s-reply_to_message').checked ? '1' : '0',
+    allowed_domains: JSON.stringify($('s-allowed_domains').value.split('\n').map(x => x.trim()).filter(Boolean)),
+  };
+  await post('/api/settings', { settings });
+  toast('Configuracoes salvas', 'ok');
+  refresh();
+}
+async function openBrowser() { await post('/api/executor/open_browser', {}); toast('Aba aberta no navegador do executor', 'ok'); }
+
+/* ---------- logs ---------- */
+function logLine(l) {
+  const ts = new Date(l.ts * 1000).toLocaleTimeString('pt-BR');
+  return `<div class="log-line log-${l.level}">${ts} <span class="src">[${l.source}]</span> ${escapeHtml(l.message)}</div>`;
+}
+async function loadLogs() {
+  logsCache = await get('/api/logs?limit=300').catch(() => []);
+  const sel = $('log-source'), cur = sel.value;
+  const sources = [...new Set(logsCache.map(l => l.source))].sort();
+  sel.innerHTML = '<option value="">Todas as origens</option>' + sources.map(s => `<option value="${s}"${s === cur ? ' selected' : ''}>${s}</option>`).join('');
+  renderLogs();
+}
+function renderLogs() {
+  const level = $('log-level').value, source = $('log-source').value, q = ($('log-search').value || '').toLowerCase();
+  const list = logsCache.filter(l =>
+    (!level || l.level === level) && (!source || l.source === source) && (!q || l.message.toLowerCase().includes(q)));
+  $('logs-count').textContent = list.length + ' de ' + logsCache.length;
+  $('logs-body').innerHTML = list.map(logLine).join('') || '<div class="muted">Nada por aqui.</div>';
+}
+
+/* ---------- boot + polling ---------- */
+loadSettings().then(() => { refresh(); loadStats(); loadTasks(); });
+setInterval(() => {
+  refresh();
+  if (currentView === 'dashboard') { loadStats(); loadTasks(); }
+  else if (currentView === 'tarefas') loadTasks();
+  else if (currentView === 'logs' && $('log-auto').checked) loadLogs();
+}, 4000);
+</script>
+</body>
+</html>
