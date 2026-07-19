@@ -25,6 +25,8 @@ DEFAULT_SETTINGS = {
     "caption": "Produto adicionado ao carrinho.",
     "store_user": "",
     "store_password": "",
+    "store_login_method": "google",  # google | password
+    "notify_on_approval": "1",
 }
 
 # chaves que o console pode ler/gravar
@@ -140,6 +142,19 @@ def next_pending():
 def delete_task(task_id):
     with _lock, _connect() as conn:
         conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+
+
+def reset_needs_login_tasks():
+    """Volta tarefas travadas em 'needs_login' para 'pending' e limpa o flag da loja."""
+    with _lock, _connect() as conn:
+        cur = conn.execute(
+            "UPDATE tasks SET status = 'pending', error = NULL WHERE status = 'needs_login'"
+        )
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('store_needs_login', '0') "
+            "ON CONFLICT(key) DO UPDATE SET value = '0'"
+        )
+        return cur.rowcount
 
 
 def recent_task_with_url(final_url, window_seconds=600):

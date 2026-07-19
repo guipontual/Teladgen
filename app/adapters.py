@@ -5,6 +5,10 @@ from urllib.parse import urlparse
 from . import db
 
 
+class NeedsStoreLogin(RuntimeError):
+    """A loja esta deslogada e requer login manual (nao e uma falha da tarefa)."""
+
+
 class Adapter:
     name = "generic"
 
@@ -42,12 +46,19 @@ class EbayAdapter(Adapter):
             return True  # na duvida, segue o fluxo
 
     async def ensure_login(self, page):
+        if await self.is_logged_in(page):
+            return
+        method = db.get_setting("store_login_method") or "google"
+        if method == "google":
+            raise NeedsStoreLogin(
+                "Loja deslogada. Abra a Configuracao e clique em 'Entrar na loja com Google'."
+            )
         user = db.get_setting("store_user")
         password = db.get_setting("store_password")
         if not user or not password:
-            return
-        if await self.is_logged_in(page):
-            return
+            raise NeedsStoreLogin(
+                "Loja deslogada e sem credenciais salvas. Faca o login manual na Configuracao."
+            )
         db.log("info", "executor", "Tentando login no eBay com a conta configurada")
         await page.goto("https://www.ebay.com/signin/", wait_until="domcontentloaded")
         await page.fill("#userid", user)
@@ -58,10 +69,9 @@ class EbayAdapter(Adapter):
             await page.click("#sgnBt")
             await page.wait_for_timeout(4000)
         except Exception:
-            raise RuntimeError(
+            raise NeedsStoreLogin(
                 "Login no eBay exigiu verificacao extra (captcha/2FA). "
-                "Use o botao 'Abrir navegador' no console e conclua o login manualmente; "
-                "a sessao fica salva no perfil."
+                "Use o botao de login na Configuracao e conclua manualmente; a sessao fica salva no perfil."
             )
 
     async def add_to_cart(self, page):

@@ -9,14 +9,15 @@ import asyncio
 from playwright.async_api import async_playwright
 
 from . import db
-from .adapters import get_adapter
+from .adapters import NeedsStoreLogin, get_adapter
 
 PROFILE_DIR = db.DATA_DIR / "browser_profile"
 
 
 class ExecutorAgent:
-    def __init__(self, on_ready=None):
+    def __init__(self, on_ready=None, on_needs_login=None):
         self.on_ready = on_ready  # callback async (task_id) quando o screenshot fica pronto
+        self.on_needs_login = on_needs_login  # callback async (task_id) quando a loja precisa de login
         self.running = False
         self._pw = None
         self._ctx = None
@@ -89,9 +90,21 @@ class ExecutorAgent:
             shot = str(db.SCREENSHOT_DIR / f"task_{task_id}.png")
             await page.screenshot(path=shot)
             db.update_task(task_id, status="awaiting_approval", screenshot=shot, store=adapter.name)
+            db.set_setting("store_needs_login", "0")  # tarefa passou => loja esta logada
             db.log("info", "executor", f"Tarefa {task_id}: screenshot do carrinho pronto")
             if self.on_ready:
                 await self.on_ready(task_id)
+        except NeedsStoreLogin as exc:
+            msg = str(exc)[:500]
+            db.update_task(task_id, status="needs_login", error=msg)
+            was = db.get_setting("store_needs_login")
+            db.set_setting("store_needs_login", "1")
+            db.log("warn", "executor", f"Tarefa {task_id}: loja precisa de login - {msg}")
+            if was != "1" and self.on_needs_login:  # notifica uma vez por interrupcao
+                try:
+                    await self.on_needs_login(task_id)
+                except Exception:
+                    pass
         except Exception as exc:
             msg = str(exc)[:500]
             db.update_task(task_id, status="failed", error=msg)

@@ -221,6 +221,14 @@ class TelegramAgent:
         db.update_task(task_id, status="sent", sent_at=time.time())
         db.log("info", "telegram", f"Screenshot da tarefa {task_id} enviado ao grupo")
 
+    async def notify_self(self, text):
+        """Envia um aviso para as 'Mensagens Salvas' da propria conta."""
+        client = await self._ensure_client()
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telegram nao autorizado")
+        await client.send_message("me", text)
+        db.log("info", "telegram", "Notificacao enviada para Mensagens Salvas")
+
     async def list_dialogs(self):
         client = await self._ensure_client()
         if not await client.is_user_authorized():

@@ -23,9 +23,29 @@ async def on_task_ready(task_id):
             await tg.send_result(task_id)
         except Exception as exc:
             db.log("error", "sender", f"Envio automatico da tarefa {task_id} falhou: {exc}")
+    elif db.get_setting("notify_on_approval") == "1":
+        task = db.get_task(task_id) or {}
+        link = task.get("final_url") or task.get("url") or ""
+        grupo = task.get("chat_title") or "teste manual"
+        try:
+            await tg.notify_self(
+                f"Teladgen: tarefa #{task_id} pronta para revisar.\nGrupo: {grupo}\n{link}"
+            )
+        except Exception as exc:
+            db.log("warn", "sender", f"Notificacao da tarefa {task_id} falhou: {exc}")
 
 
-executor = ExecutorAgent(on_ready=on_task_ready)
+async def on_store_needs_login(task_id):
+    try:
+        await tg.notify_self(
+            "Teladgen: a loja (eBay) parece deslogada. As tarefas ficam pausadas ate voce "
+            "entrar de novo pela Configuracao (Entrar na loja com Google)."
+        )
+    except Exception as exc:
+        db.log("warn", "sender", f"Notificacao de login da loja falhou: {exc}")
+
+
+executor = ExecutorAgent(on_ready=on_task_ready, on_needs_login=on_store_needs_login)
 
 
 @asynccontextmanager
@@ -71,6 +91,7 @@ async def status():
     return {
         "telegram": await tg.status(),
         "executor": {"running": executor.running},
+        "store": {"needs_login": db.get_setting("store_needs_login", "0") == "1"},
     }
 
 
@@ -201,3 +222,10 @@ async def open_browser(body: BrowserBody):
     except Exception as exc:
         raise HTTPException(400, str(exc))
     return {"ok": True}
+
+
+@app.post("/api/store/retry_login_tasks")
+async def retry_login_tasks():
+    n = db.reset_needs_login_tasks()
+    db.log("info", "app", f"{n} tarefa(s) travadas em login reenfileiradas")
+    return {"ok": True, "count": n}
