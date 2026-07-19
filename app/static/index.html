@@ -284,60 +284,43 @@
 
   <!-- ============ TELEGRAM ============ -->
   <section id="view-telegram" class="hidden">
-    <div class="grid2">
-      <div class="card">
-        <h2>Login no Telegram</h2>
-        <p class="muted" id="tg-stage-msg"></p>
-        <button class="btn" onclick="sendCode()">1. Enviar codigo por SMS/app</button>
-        <label>Codigo recebido</label>
-        <input type="text" id="tg-code" style="max-width:180px">
-        <label>Senha 2FA (se tiver)</label>
-        <input type="password" id="tg-password" style="max-width:180px">
-        <div style="margin-top:12px; display:flex; gap:8px;">
-          <button class="btn green" onclick="signIn()">2. Entrar</button>
-          <button class="btn red" onclick="tgLogout()">Sair da sessao</button>
-        </div>
-      </div>
-      <div class="card">
-        <h2>Monitoramento</h2>
-        <p class="muted">O monitor escuta os grupos marcados e cria tarefas quando um link de produto e postado.</p>
-        <div style="display:flex; gap:8px;">
-          <button class="btn green" onclick="post('/api/monitor/start').then(()=>{toast('Monitor iniciado','ok');refresh()})">Iniciar monitor</button>
-          <button class="btn red" onclick="post('/api/monitor/stop').then(()=>{toast('Monitor pausado');refresh()})">Pausar monitor</button>
-        </div>
-      </div>
-    </div>
     <div class="card">
-      <h2>Grupos monitorados <span class="right muted" id="dialogs-count"></span></h2>
-      <p class="muted">Marque os grupos onde os links de produto sao postados. Vazio = todos os grupos.</p>
-      <div style="display:flex; gap:8px; align-items:center;">
-        <button class="btn secondary" onclick="loadDialogs()">Carregar meus grupos</button>
-        <input type="text" id="dialog-search" placeholder="Filtrar grupos..." style="max-width:240px" oninput="renderDialogs()">
+      <h2>Adicionar conta do Telegram</h2>
+      <div class="row">
+        <div>
+          <label>Rotulo (ex.: Minha conta, Conta da loja)</label>
+          <input type="text" id="new-label" placeholder="Conta 2">
+          <label>Telefone (+55...)</label>
+          <input type="text" id="new-phone" placeholder="+5511999999999">
+        </div>
+        <div>
+          <label>API ID (my.telegram.org)</label>
+          <input type="text" id="new-api_id">
+          <label>API Hash</label>
+          <input type="password" id="new-api_hash">
+        </div>
       </div>
-      <div id="dialogs"></div>
-      <button class="btn" onclick="saveMonitored()">Salvar grupos monitorados</button>
+      <button class="btn" onclick="addAccount()">Adicionar conta</button>
+      <p class="muted">Cada conta usa seu proprio api_id/api_hash (crie em my.telegram.org &gt; API development tools). Depois de adicionar, faca o login no cartao da conta abaixo.</p>
     </div>
+    <div id="accounts-list"></div>
   </section>
 
   <!-- ============ CONFIG ============ -->
   <section id="view-config" class="hidden">
-    <div class="grid2">
-      <div class="card">
-        <h2>Telegram (conta de usuario)</h2>
-        <label>API ID (my.telegram.org)</label>
-        <input type="text" id="s-api_id">
-        <label>API Hash</label>
-        <input type="password" id="s-api_hash">
-        <label>Telefone (+55...)</label>
-        <input type="text" id="s-phone">
-      </div>
-      <div class="card">
-        <h2>Envio ao grupo</h2>
-        <label>Legenda do screenshot</label>
-        <input type="text" id="s-caption">
-        <label class="check"><input type="checkbox" id="s-reply_to_message"> Responder a mensagem original</label>
-        <label class="check"><input type="checkbox" id="s-auto_send"> Envio automatico (sem aprovacao manual)</label>
-        <label class="check"><input type="checkbox" id="s-notify_on_approval"> Notificar no Telegram (Mensagens Salvas) quando aguardar aprovacao</label>
+    <div class="card">
+      <h2>Envio ao grupo</h2>
+      <p class="muted">As contas do Telegram sao gerenciadas na aba Telegram. Aqui ficam as opcoes de envio, validas para todas as contas.</p>
+      <div class="row">
+        <div>
+          <label>Legenda do screenshot</label>
+          <input type="text" id="s-caption">
+        </div>
+        <div>
+          <label class="check"><input type="checkbox" id="s-reply_to_message"> Responder a mensagem original</label>
+          <label class="check"><input type="checkbox" id="s-auto_send"> Envio automatico (sem aprovacao manual)</label>
+          <label class="check"><input type="checkbox" id="s-notify_on_approval"> Notificar no Telegram (Mensagens Salvas) quando aguardar aprovacao</label>
+        </div>
       </div>
     </div>
     <div class="grid2">
@@ -405,8 +388,10 @@
 const $ = (id) => document.getElementById(id);
 const TITLES = { dashboard:'Dashboard', tarefas:'Tarefas', telegram:'Telegram', config:'Configuracao', logs:'Logs' };
 const ST_LABEL = { pending:'pendente', running:'executando', awaiting_approval:'aguardando aprovacao', sent:'enviada', failed:'falhou', needs_login:'precisa de login' };
+const STAGE_LABEL = { conectado:'conectado', desconectado:'desconectado', sem_credenciais:'sem credenciais', aguardando_codigo:'aguardando codigo', aguardando_senha:'aguardando senha 2FA' };
 let currentView = 'dashboard';
-let monitoredChats = [], dialogsCache = [], logsCache = [], taskFilter = '', monitorOn = false;
+let logsCache = [], taskFilter = '', monitorOn = false;
+let accountsCache = [], accDialogs = {}; // accDialogs[accId] = [{id,title}]
 
 /* ---------- infra ---------- */
 async function get(url) { const r = await fetch(url); if (!r.ok) throw new Error((await r.json().catch(()=>({}))).detail || ('Erro ' + r.status)); return r.json(); }
@@ -444,6 +429,7 @@ function show(view) {
 function loadView(view) {
   if (view === 'dashboard') { loadStats(); loadTasks(); }
   if (view === 'tarefas') loadTasks();
+  if (view === 'telegram') loadAccounts();
   if (view === 'logs') loadLogs();
 }
 
@@ -451,24 +437,24 @@ function loadView(view) {
 async function refresh() {
   try {
     const st = await get('/api/status');
-    const tg = st.telegram;
+    const accounts = st.accounts || [];
+    accountsCache = accounts;
+    const connected = accounts.filter(a => a.stage === 'conectado');
+    const monitoring = accounts.filter(a => a.monitoring);
     const badge = $('tg-badge');
     badge.className = 'badge';
-    let dotCls = 'warn', footTxt = tg.stage;
-    if (tg.stage === 'conectado') {
+    let dotCls = 'warn', footTxt;
+    if (!accounts.length) {
+      badge.classList.add('warn'); badge.textContent = 'Telegram: nenhuma conta'; footTxt = 'nenhuma conta';
+    } else if (connected.length) {
       badge.classList.add('ok'); dotCls = 'ok';
-      badge.textContent = 'Telegram: ' + (tg.user || 'conectado') + (tg.monitoring ? ' (monitorando)' : ' (pausado)');
-      footTxt = tg.user || 'conectado';
-    } else if (tg.stage === 'sem_credenciais') {
-      badge.classList.add('warn'); badge.textContent = 'Telegram: configure api_id/api_hash'; footTxt = 'sem credenciais';
-    } else if (String(tg.stage).startsWith('erro')) {
-      badge.classList.add('err'); dotCls = 'err'; badge.textContent = 'Telegram: erro'; footTxt = 'erro';
+      badge.textContent = 'Telegram: ' + connected.length + '/' + accounts.length + ' conectada(s), ' + monitoring.length + ' monitorando';
+      footTxt = connected.length + ' conectada(s)';
     } else {
-      badge.classList.add('warn'); badge.textContent = 'Telegram: ' + String(tg.stage).replace(/_/g, ' ');
+      badge.classList.add('warn'); badge.textContent = 'Telegram: ' + accounts.length + ' conta(s), 0 conectada'; footTxt = '0 conectada(s)';
     }
     $('dot-tg').className = 'dot ' + dotCls;
     $('foot-tg').textContent = 'Telegram: ' + footTxt;
-    $('tg-stage-msg').textContent = 'Estado atual: ' + tg.stage;
 
     const eb = $('exec-badge');
     eb.className = 'badge ' + (st.executor.running ? 'ok' : 'err');
@@ -482,16 +468,23 @@ async function refresh() {
     else sb.classList.add('hidden');
     $('store-alert').classList.toggle('hidden', !needsLogin);
 
-    monitorOn = !!tg.monitoring;
+    monitorOn = !!st.monitoring;
     const mb = $('monitor-btn');
-    mb.textContent = monitorOn ? 'Pausar monitor' : 'Iniciar monitor';
+    const hasConnected = connected.length > 0;
+    mb.textContent = monitorOn ? 'Pausar todos' : 'Monitorar todos';
     mb.className = 'btn small ' + (monitorOn ? 'red' : 'green');
+    mb.disabled = !hasConnected;
     window._lastStatus = st;
+    if (currentView === 'telegram') updateAccountStatus();
   } catch (e) { /* servidor reiniciando */ }
 }
 async function toggleMonitor() {
-  if (monitorOn) { await post('/api/monitor/stop'); toast('Monitor pausado'); }
-  else { await post('/api/monitor/start'); toast('Monitor iniciado', 'ok'); }
+  const targets = accountsCache.filter(a => a.stage === 'conectado');
+  const start = !monitorOn;
+  for (const a of targets) {
+    await post(`/api/accounts/${a.id}/monitor/${start ? 'start' : 'stop'}`).catch(() => {});
+  }
+  toast(start ? 'Monitor iniciado em todas as contas' : 'Monitor pausado', start ? 'ok' : undefined);
   refresh();
 }
 
@@ -571,14 +564,14 @@ function renderChart(s) {
 
 function renderSystem() {
   const st = window._lastStatus || {};
-  const tg = st.telegram || {};
-  const nGroups = monitoredChats.length;
+  const accounts = st.accounts || [];
+  const conn = accounts.filter(a => a.stage === 'conectado').length;
+  const mon = accounts.filter(a => a.monitoring).length;
   const auto = $('s-auto_send').checked, headless = $('s-headless').checked;
   $('sys-kv').innerHTML = [
-    ['Conta Telegram', tg.user ? escapeHtml(tg.user) : '<span class="muted">' + escapeHtml(tg.stage || '...') + '</span>'],
-    ['Monitor', tg.monitoring ? '<span style="color:var(--ok)">ativo</span>' : '<span style="color:var(--warn)">pausado</span>'],
+    ['Contas Telegram', accounts.length ? `${conn}/${accounts.length} conectada(s)` : '<span class="muted">nenhuma</span>'],
+    ['Monitorando', mon ? `<span style="color:var(--ok)">${mon} conta(s)</span>` : '<span style="color:var(--warn)">nenhuma</span>'],
     ['Executor', (st.executor && st.executor.running) ? '<span style="color:var(--ok)">rodando</span>' : '<span style="color:var(--err)">parado</span>'],
-    ['Grupos monitorados', nGroups ? nGroups : 'todos'],
     ['Envio automatico', auto ? 'sim' : 'nao (aprovacao manual)'],
     ['Navegador', headless ? 'headless' : 'com janela'],
   ].map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join('');
@@ -652,46 +645,146 @@ async function runTest() {
   loadTasks(); loadStats();
 }
 
-/* ---------- telegram ---------- */
-async function sendCode() { await post('/api/telegram/send_code'); toast('Codigo enviado - veja seu Telegram/SMS', 'ok'); refresh(); }
-async function signIn() {
-  const res = await post('/api/telegram/sign_in', { code: $('tg-code').value.trim(), password: $('tg-password').value || null });
-  if (res.stage === 'aguardando_senha') toast('Conta tem 2FA: preencha a senha e clique Entrar de novo', 'err');
-  else toast('Conectado ao Telegram', 'ok');
-  refresh();
+/* ---------- telegram (multi-conta) ---------- */
+async function loadAccounts() {
+  accountsCache = await get('/api/accounts').catch(() => []);
+  renderAccounts();
 }
-async function tgLogout() { if (confirm('Encerrar a sessao do Telegram?')) { await post('/api/telegram/logout'); toast('Sessao encerrada'); refresh(); } }
 
-async function loadDialogs() {
-  dialogsCache = await get('/api/telegram/dialogs').catch(e => { toast(String(e.message || e), 'err'); return []; });
-  renderDialogs();
+function stageBadge(a) {
+  if (a.stage === 'conectado') return `<span class="badge ok">conectado${a.user ? ': ' + escapeHtml(a.user) : ''}${a.monitoring ? ' - monitorando' : ''}</span>`;
+  if (String(a.stage).startsWith('erro')) return `<span class="badge err">erro</span>`;
+  return `<span class="badge warn">${escapeHtml(STAGE_LABEL[a.stage] || a.stage)}</span>`;
 }
-function renderDialogs() {
-  const q = ($('dialog-search').value || '').toLowerCase();
-  const list = dialogsCache.filter(d => !q || d.title.toLowerCase().includes(q));
-  const el = $('dialogs');
-  $('dialogs-count').textContent = dialogsCache.length ? (monitoredChats.length + ' marcados de ' + dialogsCache.length) : '';
-  if (!dialogsCache.length) { el.innerHTML = '<p class="muted">Nenhum grupo carregado (faca login e clique em "Carregar meus grupos").</p>'; return; }
-  el.innerHTML = list.map(d => {
-    const checked = monitoredChats.includes(d.id) ? 'checked' : '';
-    return `<div class="chat-item"><input type="checkbox" data-chat="${d.id}" ${checked} onchange="syncMonitored()"> ${escapeHtml(d.title)} <span class="muted">(${d.id})</span></div>`;
+
+function renderAccounts() {
+  const el = $('accounts-list');
+  if (!accountsCache.length) { el.innerHTML = '<div class="card muted">Nenhuma conta cadastrada. Adicione uma acima.</div>'; return; }
+  el.innerHTML = accountsCache.map(accountCard).join('');
+}
+
+function accountCard(a) {
+  const connected = a.stage === 'conectado';
+  const primary = a.is_primary ? '<span title="Conta principal (recebe avisos da loja)" style="color:var(--warn)">&#9733;</span> ' : '';
+  const disabled = !a.enabled ? '<span class="badge warn">desativada</span>' : '';
+  const login = connected ? `
+      <button class="btn small red" onclick="accLogout(${a.id})">Sair da sessao</button>
+      ${connected && !a.monitoring ? `<button class="btn small green" onclick="accMonitor(${a.id}, true)">Monitorar</button>` : ''}
+      ${connected && a.monitoring ? `<button class="btn small secondary" onclick="accMonitor(${a.id}, false)">Pausar</button>` : ''}
+    ` : `
+      <button class="btn small" onclick="accSendCode(${a.id})">Enviar codigo</button>
+      <input type="text" id="code-${a.id}" placeholder="codigo" style="max-width:110px">
+      <input type="password" id="pass-${a.id}" placeholder="senha 2FA" style="max-width:120px">
+      <button class="btn small green" onclick="accSignIn(${a.id})">Entrar</button>
+    `;
+  const primaryBtn = a.is_primary ? '' : `<button class="btn small secondary" onclick="accSetPrimary(${a.id})">Tornar principal</button>`;
+  const enableBtn = `<button class="btn small secondary" onclick="accToggleEnabled(${a.id}, ${a.enabled ? 'false' : 'true'})">${a.enabled ? 'Desativar' : 'Ativar'}</button>`;
+  const ccStr = (a.cc_targets || []).join(', ');
+  return `<div class="card acc-card" id="acc-${a.id}">
+    <h2>${primary}${escapeHtml(a.label || 'Conta ' + a.id)} ${disabled}
+      <span class="right" id="accstatus-${a.id}">${stageBadge(a)}</span>
+    </h2>
+    <div class="muted" style="margin-bottom:10px">${escapeHtml(a.phone || 'sem telefone')} &middot; ${a.monitored_count} grupo(s) monitorado(s)${(a.cc_targets||[]).length ? ' &middot; copia para ' + (a.cc_targets.length) + ' destino(s)' : ''}</div>
+    <div class="acc-actions" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">${login}</div>
+    <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+      ${connected ? `<button class="btn small secondary" onclick="accLoadDialogs(${a.id})">Carregar grupos</button>` : ''}
+      ${primaryBtn}${enableBtn}
+      <button class="btn small red" onclick="accDelete(${a.id})">Excluir conta</button>
+    </div>
+    <div class="acc-routing hidden" id="routing-${a.id}" style="margin-top:14px;">
+      <div class="row">
+        <div>
+          <label>Grupos monitorados <span class="muted" id="gcount-${a.id}"></span></label>
+          <input type="text" id="gsearch-${a.id}" placeholder="Filtrar grupos..." oninput="accRenderDialogs(${a.id})" style="max-width:260px">
+          <div id="groups-${a.id}" style="max-height:280px; overflow:auto; margin-top:8px;"></div>
+        </div>
+        <div>
+          <label>Enviar copia para (outra conversa/usuario)</label>
+          <textarea id="cc-${a.id}" rows="4" placeholder="@usuario, +5511999999999 ou id numerico (um por linha ou separados por virgula)">${escapeHtml(ccStr)}</textarea>
+          <p class="muted">A mensagem enviada ao grupo tambem sera copiada para esses destinos, usando esta conta.</p>
+        </div>
+      </div>
+      <button class="btn" onclick="accSaveRouting(${a.id})">Salvar grupos e copia</button>
+    </div>
+  </div>`;
+}
+
+/* atualiza so os status na varredura de 4s, sem apagar inputs/grupos carregados */
+function updateAccountStatus() {
+  if ($('accounts-list').querySelectorAll('.acc-card').length !== accountsCache.length) { renderAccounts(); return; }
+  for (const a of accountsCache) {
+    const el = $('accstatus-' + a.id);
+    if (el) el.innerHTML = stageBadge(a);
+  }
+}
+
+function accountById(id) { return accountsCache.find(a => a.id === id) || {}; }
+
+async function addAccount() {
+  const body = {
+    label: $('new-label').value.trim(),
+    api_id: $('new-api_id').value.trim(),
+    api_hash: $('new-api_hash').value.trim(),
+    phone: $('new-phone').value.trim(),
+  };
+  if (!body.api_id || !body.api_hash || !body.phone) { toast('Preencha api_id, api_hash e telefone', 'err'); return; }
+  await post('/api/accounts', body);
+  ['new-label','new-api_id','new-api_hash','new-phone'].forEach(id => $(id).value = '');
+  toast('Conta adicionada. Faca o login no cartao dela.', 'ok');
+  loadAccounts();
+}
+async function accSendCode(id) { await post(`/api/accounts/${id}/telegram/send_code`); toast('Codigo enviado - veja o Telegram/SMS dessa conta', 'ok'); refresh(); }
+async function accSignIn(id) {
+  const res = await post(`/api/accounts/${id}/telegram/sign_in`, { code: ($('code-' + id).value || '').trim(), password: $('pass-' + id).value || null });
+  if (res.stage === 'aguardando_senha') toast('Conta com 2FA: preencha a senha e clique Entrar de novo', 'err');
+  else toast('Conta conectada', 'ok');
+  loadAccounts(); refresh();
+}
+async function accLogout(id) { if (confirm('Encerrar a sessao desta conta?')) { await post(`/api/accounts/${id}/telegram/logout`); toast('Sessao encerrada'); loadAccounts(); refresh(); } }
+async function accMonitor(id, start) { await post(`/api/accounts/${id}/monitor/${start ? 'start' : 'stop'}`); toast(start ? 'Monitorando' : 'Pausado', start ? 'ok' : undefined); loadAccounts(); refresh(); }
+async function accSetPrimary(id) { await post(`/api/accounts/${id}/primary`); toast('Conta principal definida', 'ok'); loadAccounts(); }
+async function accToggleEnabled(id, enable) { await fetch(`/api/accounts/${id}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ enabled: enable }) }); toast(enable ? 'Conta ativada' : 'Conta desativada'); loadAccounts(); refresh(); }
+async function accDelete(id) {
+  if (!confirm('Excluir esta conta? A sessao do Telegram sera encerrada.')) return;
+  await fetch(`/api/accounts/${id}`, { method:'DELETE' });
+  toast('Conta removida'); loadAccounts(); refresh();
+}
+async function accLoadDialogs(id) {
+  $('routing-' + id).classList.remove('hidden');
+  $('groups-' + id).innerHTML = '<p class="muted">Carregando...</p>';
+  accDialogs[id] = await get(`/api/accounts/${id}/telegram/dialogs`).catch(e => { toast(String(e.message || e), 'err'); return []; });
+  accRenderDialogs(id);
+}
+function accRenderDialogs(id) {
+  const dialogs = accDialogs[id] || [];
+  const monitored = accountById(id).monitored_chats || [];
+  const q = ($('gsearch-' + id).value || '').toLowerCase();
+  const list = dialogs.filter(d => !q || d.title.toLowerCase().includes(q));
+  $('gcount-' + id).textContent = dialogs.length ? '(marque onde os links sao postados; vazio = todos)' : '';
+  const box = $('groups-' + id);
+  if (!dialogs.length) { box.innerHTML = '<p class="muted">Nenhum grupo (a conta precisa estar conectada).</p>'; return; }
+  box.innerHTML = list.map(d => {
+    const checked = monitored.includes(d.id) ? 'checked' : '';
+    return `<div class="chat-item"><input type="checkbox" data-chat="${d.id}" ${checked}> ${escapeHtml(d.title)} <span class="muted">(${d.id})</span></div>`;
   }).join('');
 }
-function syncMonitored() {
-  const visible = new Set([...document.querySelectorAll('#dialogs input')].map(x => parseInt(x.dataset.chat)));
-  const checkedVisible = [...document.querySelectorAll('#dialogs input:checked')].map(x => parseInt(x.dataset.chat));
-  monitoredChats = monitoredChats.filter(id => !visible.has(id)).concat(checkedVisible);
-  $('dialogs-count').textContent = monitoredChats.length + ' marcados de ' + dialogsCache.length;
-}
-async function saveMonitored() {
-  await post('/api/settings', { settings: { monitored_chats: JSON.stringify(monitoredChats) } });
-  toast('Grupos salvos: ' + (monitoredChats.length || 'todos'), 'ok');
+async function accSaveRouting(id) {
+  // preserva marcados que estao filtrados fora da lista visivel
+  const dialogs = accDialogs[id] || [];
+  const visibleIds = new Set([...$('groups-' + id).querySelectorAll('input')].map(x => parseInt(x.dataset.chat)));
+  const checkedVisible = [...$('groups-' + id).querySelectorAll('input:checked')].map(x => parseInt(x.dataset.chat));
+  const prev = (accountById(id).monitored_chats || []).filter(cid => !visibleIds.has(cid));
+  const monitored_chats = prev.concat(checkedVisible);
+  const cc_targets = ($('cc-' + id).value || '').split(/[\n,]/).map(x => x.trim()).filter(Boolean);
+  await post(`/api/accounts/${id}/monitored_chats`, { monitored_chats, cc_targets });
+  toast(`Salvo: ${monitored_chats.length} grupo(s), ${cc_targets.length} copia(s)`, 'ok');
+  loadAccounts();
 }
 
 /* ---------- config ---------- */
 async function loadSettings() {
   const s = await get('/api/settings');
-  for (const key of ['api_id','api_hash','phone','caption','store_user','store_password']) {
+  for (const key of ['caption','store_user','store_password']) {
     if ($('s-' + key)) $('s-' + key).value = s[key] || '';
   }
   $('s-auto_send').checked = s.auto_send === '1';
@@ -701,13 +794,9 @@ async function loadSettings() {
   $('s-store_login_method').value = s.store_login_method || 'google';
   toggleStoreLogin();
   try { $('s-allowed_domains').value = JSON.parse(s.allowed_domains || '[]').join('\n'); } catch { $('s-allowed_domains').value = ''; }
-  try { monitoredChats = JSON.parse(s.monitored_chats || '[]'); } catch { monitoredChats = []; }
 }
 async function saveSettings() {
   const settings = {
-    api_id: $('s-api_id').value.trim(),
-    api_hash: $('s-api_hash').value.trim(),
-    phone: $('s-phone').value.trim(),
     caption: $('s-caption').value,
     store_user: $('s-store_user').value.trim(),
     store_password: $('s-store_password').value,

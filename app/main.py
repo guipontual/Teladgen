@@ -10,17 +10,17 @@ from pydantic import BaseModel
 
 from . import db
 from .executor_agent import ExecutorAgent
-from .telegram_agent import TelegramAgent
+from .telegram_agent import TelegramManager
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-tg = TelegramAgent()
+mgr = TelegramManager()
 
 
 async def on_task_ready(task_id):
     if db.get_setting("auto_send") == "1":
         try:
-            await tg.send_result(task_id)
+            await mgr.send_result(task_id)
         except Exception as exc:
             db.log("error", "sender", f"Envio automatico da tarefa {task_id} falhou: {exc}")
     elif db.get_setting("notify_on_approval") == "1":
@@ -28,8 +28,9 @@ async def on_task_ready(task_id):
         link = task.get("final_url") or task.get("url") or ""
         grupo = task.get("chat_title") or "teste manual"
         try:
-            await tg.notify_self(
-                f"Teladgen: tarefa #{task_id} pronta para revisar.\nGrupo: {grupo}\n{link}"
+            await mgr.notify_task(
+                task_id,
+                f"Teladgen: tarefa #{task_id} pronta para revisar.\nGrupo: {grupo}\n{link}",
             )
         except Exception as exc:
             db.log("warn", "sender", f"Notificacao da tarefa {task_id} falhou: {exc}")
@@ -37,7 +38,7 @@ async def on_task_ready(task_id):
 
 async def on_store_needs_login(task_id):
     try:
-        await tg.notify_self(
+        await mgr.notify_primary(
             "Teladgen: a loja (eBay) parece deslogada. As tarefas ficam pausadas ate voce "
             "entrar de novo pela Configuracao (Entrar na loja com Google)."
         )
@@ -48,15 +49,27 @@ async def on_store_needs_login(task_id):
 executor = ExecutorAgent(on_ready=on_task_ready, on_needs_login=on_store_needs_login)
 
 
+def _account_or_404(account_id):
+    acc = db.get_account(account_id)
+    if not acc:
+        raise HTTPException(404, "Conta nao existe")
+    return acc
+
+
+def _agent_or_404(account_id):
+    _account_or_404(account_id)
+    return mgr.get(account_id)
+
+
 @asynccontextmanager
 async def lifespan(app):
     db.init()
     db.log("info", "app", "Console iniciado em http://127.0.0.1:9000")
     await executor.start()
     try:
-        await tg.start()
+        await mgr.start_all()
     except Exception as exc:
-        db.log("warn", "telegram", f"Monitor nao iniciado automaticamente: {exc}")
+        db.log("warn", "telegram", f"Monitores nao iniciados automaticamente: {exc}")
     yield
     await executor.stop()
 
@@ -81,6 +94,19 @@ class BrowserBody(BaseModel):
     url: Optional[str] = None
 
 
+class AccountBody(BaseModel):
+    label: Optional[str] = None
+    api_id: Optional[str] = None
+    api_hash: Optional[str] = None
+    phone: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+class ChatsBody(BaseModel):
+    monitored_chats: list
+    cc_targets: Optional[list] = None
+
+
 @app.get("/")
 async def index():
     return FileResponse(STATIC_DIR / "index.html")
@@ -88,8 +114,10 @@ async def index():
 
 @app.get("/api/status")
 async def status():
+    accounts = await mgr.status_all()
     return {
-        "telegram": await tg.status(),
+        "accounts": accounts,
+        "monitoring": any(a["monitoring"] for a in accounts),
         "executor": {"running": executor.running},
         "store": {"needs_login": db.get_setting("store_needs_login", "0") == "1"},
     }
@@ -120,50 +148,120 @@ async def save_settings(body: SettingsBody):
     return {"ok": True}
 
 
-@app.post("/api/telegram/send_code")
-async def send_code():
+@app.get("/api/accounts")
+async def list_accounts():
+    return await mgr.status_all()
+
+
+@app.post("/api/accounts")
+async def create_account(body: AccountBody):
+    acc_id = db.create_account(
+        label=body.label or "",
+        api_id=(body.api_id or "").strip(),
+        api_hash=(body.api_hash or "").strip(),
+        phone=(body.phone or "").strip(),
+    )
+    db.log("info", "app", f"Conta {acc_id} criada")
+    return {"id": acc_id}
+
+
+@app.patch("/api/accounts/{account_id}")
+async def update_account(account_id: int, body: AccountBody):
+    _account_or_404(account_id)
+    fields = {}
+    for key in ("label", "api_id", "api_hash", "phone"):
+        val = getattr(body, key)
+        if val is not None:
+            fields[key] = val.strip() if key != "label" else val
+    if body.enabled is not None:
+        fields["enabled"] = 1 if body.enabled else 0
+    db.update_account(account_id, **fields)
+    if body.enabled is False:
+        agent = mgr.get(account_id)
+        if agent:
+            await agent.stop()
+    return {"ok": True}
+
+
+@app.post("/api/accounts/{account_id}/primary")
+async def make_primary(account_id: int):
+    _account_or_404(account_id)
+    db.set_primary_account(account_id)
+    return {"ok": True}
+
+
+@app.delete("/api/accounts/{account_id}")
+async def remove_account(account_id: int):
+    agent = mgr.get(account_id)
+    if agent:
+        await agent.logout()
+    db.delete_account(account_id)
+    mgr.sync()
+    db.log("info", "app", f"Conta {account_id} removida")
+    return {"ok": True}
+
+
+@app.post("/api/accounts/{account_id}/telegram/send_code")
+async def send_code(account_id: int):
     try:
-        await tg.send_code()
+        await _agent_or_404(account_id).send_code()
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(400, str(exc))
     return {"ok": True}
 
 
-@app.post("/api/telegram/sign_in")
-async def sign_in(body: SignInBody):
+@app.post("/api/accounts/{account_id}/telegram/sign_in")
+async def sign_in(account_id: int, body: SignInBody):
     try:
-        result = await tg.sign_in(code=body.code, password=body.password)
+        return await _agent_or_404(account_id).sign_in(code=body.code, password=body.password)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(400, str(exc))
-    return result
 
 
-@app.post("/api/telegram/logout")
-async def logout():
-    await tg.logout()
+@app.post("/api/accounts/{account_id}/telegram/logout")
+async def logout(account_id: int):
+    await _agent_or_404(account_id).logout()
     return {"ok": True}
 
 
-@app.get("/api/telegram/dialogs")
-async def dialogs():
+@app.get("/api/accounts/{account_id}/telegram/dialogs")
+async def dialogs(account_id: int):
     try:
-        return await tg.list_dialogs()
+        return await _agent_or_404(account_id).list_dialogs()
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(400, str(exc))
 
 
-@app.post("/api/monitor/start")
-async def monitor_start():
+@app.post("/api/accounts/{account_id}/monitored_chats")
+async def set_monitored(account_id: int, body: ChatsBody):
+    _account_or_404(account_id)
+    fields = {"monitored_chats": json.dumps(body.monitored_chats)}
+    if body.cc_targets is not None:
+        fields["cc_targets"] = json.dumps(body.cc_targets)
+    db.update_account(account_id, **fields)
+    return {"ok": True}
+
+
+@app.post("/api/accounts/{account_id}/monitor/start")
+async def monitor_start(account_id: int):
     try:
-        await tg.start()
+        await _agent_or_404(account_id).start()
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(400, str(exc))
     return {"ok": True}
 
 
-@app.post("/api/monitor/stop")
-async def monitor_stop():
-    await tg.stop()
+@app.post("/api/accounts/{account_id}/monitor/stop")
+async def monitor_stop(account_id: int):
+    await _agent_or_404(account_id).stop()
     return {"ok": True}
 
 
@@ -182,7 +280,7 @@ async def test_task(body: TestBody):
 @app.post("/api/tasks/{task_id}/approve")
 async def approve(task_id: int):
     try:
-        await tg.send_result(task_id)
+        await mgr.send_result(task_id)
     except Exception as exc:
         raise HTTPException(400, str(exc))
     return {"ok": True}

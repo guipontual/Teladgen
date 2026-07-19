@@ -70,12 +70,49 @@ def init():
                 source TEXT NOT NULL,
                 message TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label TEXT NOT NULL DEFAULT '',
+                api_id TEXT NOT NULL DEFAULT '',
+                api_hash TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                session TEXT NOT NULL DEFAULT '',
+                monitored_chats TEXT NOT NULL DEFAULT '[]',
+                cc_targets TEXT NOT NULL DEFAULT '[]',
+                is_primary INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at REAL NOT NULL
+            );
             """
         )
+        # migracoes de colunas em bancos ja existentes
+        task_cols = [r["name"] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()]
+        if "account_id" not in task_cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN account_id INTEGER")
+        acc_cols = [r["name"] for r in conn.execute("PRAGMA table_info(accounts)").fetchall()]
+        if "cc_targets" not in acc_cols:
+            conn.execute("ALTER TABLE accounts ADD COLUMN cc_targets TEXT NOT NULL DEFAULT '[]'")
         for key, value in DEFAULT_SETTINGS.items():
             conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, value)
             )
+        # migra a conta unica legada (settings) para a tabela accounts
+        n = conn.execute("SELECT COUNT(*) c FROM accounts").fetchone()["c"]
+        if n == 0:
+            legacy = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings")}
+            if legacy.get("api_id") and legacy.get("api_hash"):
+                conn.execute(
+                    "INSERT INTO accounts (label, api_id, api_hash, phone, session, monitored_chats, is_primary, enabled, created_at) "
+                    "VALUES (?, ?, ?, ?, 'telegram', ?, 1, 1, ?)",
+                    (
+                        "Conta principal",
+                        legacy["api_id"],
+                        legacy["api_hash"],
+                        legacy.get("phone", ""),
+                        legacy.get("monitored_chats", "[]"),
+                        time.time(),
+                    ),
+                )
 
 
 def get_setting(key, default=""):
@@ -99,14 +136,72 @@ def all_settings():
         return {r["key"]: r["value"] for r in rows}
 
 
-def create_task(url, final_url=None, chat_id=None, chat_title=None, message_id=None, store=None):
+def create_task(url, final_url=None, chat_id=None, chat_title=None, message_id=None, store=None, account_id=None):
     with _lock, _connect() as conn:
         cur = conn.execute(
-            "INSERT INTO tasks (created_at, chat_id, chat_title, message_id, url, final_url, store) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (time.time(), chat_id, chat_title, message_id, url, final_url, store),
+            "INSERT INTO tasks (created_at, chat_id, chat_title, message_id, url, final_url, store, account_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (time.time(), chat_id, chat_title, message_id, url, final_url, store, account_id),
         )
         return cur.lastrowid
+
+
+# ---------- contas do Telegram ----------
+
+def list_accounts():
+    with _lock, _connect() as conn:
+        rows = conn.execute("SELECT * FROM accounts ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_account(account_id):
+    with _lock, _connect() as conn:
+        row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def create_account(label="", api_id="", api_hash="", phone=""):
+    with _lock, _connect() as conn:
+        first = conn.execute("SELECT COUNT(*) c FROM accounts").fetchone()["c"] == 0
+        cur = conn.execute(
+            "INSERT INTO accounts (label, api_id, api_hash, phone, session, monitored_chats, is_primary, enabled, created_at) "
+            "VALUES (?, ?, ?, ?, '', '[]', ?, 1, ?)",
+            (label, api_id, api_hash, phone, 1 if first else 0, time.time()),
+        )
+        acc_id = cur.lastrowid
+        conn.execute("UPDATE accounts SET session = ? WHERE id = ?", (f"telegram_acc{acc_id}", acc_id))
+        return acc_id
+
+
+def update_account(account_id, **fields):
+    allowed = {"label", "api_id", "api_hash", "phone", "monitored_chats", "cc_targets", "enabled"}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if not fields:
+        return
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    with _lock, _connect() as conn:
+        conn.execute(f"UPDATE accounts SET {cols} WHERE id = ?", (*fields.values(), account_id))
+
+
+def set_primary_account(account_id):
+    with _lock, _connect() as conn:
+        conn.execute("UPDATE accounts SET is_primary = 0")
+        conn.execute("UPDATE accounts SET is_primary = 1 WHERE id = ?", (account_id,))
+
+
+def primary_account():
+    with _lock, _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM accounts WHERE is_primary = 1 AND enabled = 1 ORDER BY id LIMIT 1"
+        ).fetchone()
+        if not row:
+            row = conn.execute("SELECT * FROM accounts WHERE enabled = 1 ORDER BY id LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+
+def delete_account(account_id):
+    with _lock, _connect() as conn:
+        conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
 
 
 def update_task(task_id, **fields):
