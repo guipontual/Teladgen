@@ -26,6 +26,10 @@ class Adapter:
         """Remove o item do carrinho apos o envio. Melhor esforco."""
         return
 
+    async def verify_cart(self, page, url):
+        """Confirma que o produto esta no carrinho antes de enviar. Default: nao bloqueia."""
+        return True
+
 
 class EbayAdapter(Adapter):
     name = "ebay"
@@ -130,6 +134,34 @@ class EbayAdapter(Adapter):
             await page.wait_for_timeout(1500)
             return
         raise RuntimeError(f"botao de remover nao localizado com seguranca (controles no carrinho: {count})")
+
+    async def verify_cart(self, page, url):
+        # 1) carrinho explicitamente vazio => nao confirmado
+        try:
+            empty = page.get_by_text(
+                re.compile(r"cart is empty|shopping cart is empty|carrinho.*vazio", re.I)
+            ).first
+            if await empty.is_visible(timeout=1500):
+                return False
+        except Exception:
+            pass
+        # 2) o proprio produto (/itm/<id>) aparece no carrinho => confirmado
+        m = re.search(r"/itm/(\d+)", url or "")
+        if m:
+            try:
+                link = page.locator(f"a[href*='/itm/{m.group(1)}']").first
+                if await link.count() and await link.is_visible(timeout=2000):
+                    return True
+            except Exception:
+                pass
+        # 3) ao menos um item no carrinho (botao de remover presente)
+        try:
+            controls = page.locator(", ".join(self.REMOVE_SELECTORS[:4]))
+            if await controls.count() > 0:
+                return True
+        except Exception:
+            pass
+        return False
 
 
 class GenericAdapter(Adapter):

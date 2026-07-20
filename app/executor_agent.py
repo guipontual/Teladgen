@@ -119,8 +119,19 @@ class ExecutorAgent:
             await page.wait_for_timeout(2500)
             shot = str(db.SCREENSHOT_DIR / f"task_{task_id}.png")
             await page.screenshot(path=shot)
+            db.set_setting("store_needs_login", "0")  # abriu a loja logado
+            # so envia se o produto estiver confirmado no carrinho
+            if not await adapter.verify_cart(page, url):
+                db.update_task(
+                    task_id,
+                    status="failed",
+                    screenshot=shot,
+                    store=adapter.name,
+                    error="Produto nao confirmado no carrinho (carrinho vazio?) - envio abortado. Use Refazer.",
+                )
+                db.log("warn", "executor", f"Tarefa {task_id}: carrinho sem o produto, envio abortado")
+                return
             db.update_task(task_id, status="awaiting_approval", screenshot=shot, store=adapter.name)
-            db.set_setting("store_needs_login", "0")  # tarefa passou => loja esta logada
             db.log("info", "executor", f"Tarefa {task_id}: screenshot do carrinho pronto")
             if self.on_ready:
                 await self.on_ready(task_id)
