@@ -22,6 +22,7 @@ class ExecutorAgent:
         self._pw = None
         self._ctx = None
         self._loop_task = None
+        self._to_remove = []  # task_ids cujo item deve sair do carrinho apos o envio
 
     async def start(self):
         if self.running:
@@ -62,13 +63,42 @@ class ExecutorAgent:
             args=["--disable-blink-features=AutomationControlled"],
         )
 
+    def enqueue_removal(self, task_id):
+        """Agenda a remocao do item do carrinho (chamado apos o envio ao grupo)."""
+        if task_id not in self._to_remove:
+            self._to_remove.append(task_id)
+
     async def _loop(self):
         while self.running:
+            if self._to_remove:
+                await self._remove(self._to_remove.pop(0))
+                continue
             task = db.next_pending()
             if task is None:
                 await asyncio.sleep(2)
                 continue
             await self._process(task)
+
+    async def _remove(self, task_id):
+        task = db.get_task(task_id)
+        if not task:
+            return
+        url = task.get("final_url") or task.get("url")
+        page = None
+        try:
+            await self._ensure_browser()
+            page = await self._ctx.new_page()
+            adapter = get_adapter(url)
+            await adapter.remove_from_cart(page, url)
+            db.log("info", "executor", f"Tarefa {task_id}: item removido do carrinho apos o envio")
+        except Exception as exc:
+            db.log("warn", "executor", f"Tarefa {task_id}: nao foi possivel remover do carrinho: {str(exc)[:200]}")
+        finally:
+            if page:
+                try:
+                    await page.close()
+                except Exception:
+                    pass
 
     async def _process(self, task):
         task_id = task["id"]

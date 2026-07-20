@@ -21,6 +21,7 @@ async def on_task_ready(task_id):
     if db.get_setting("auto_send") == "1":
         try:
             await mgr.send_result(task_id)
+            executor.enqueue_removal(task_id)
         except Exception as exc:
             db.log("error", "sender", f"Envio automatico da tarefa {task_id} falhou: {exc}")
     elif db.get_setting("notify_on_approval") == "1":
@@ -283,6 +284,7 @@ async def approve(task_id: int):
         await mgr.send_result(task_id)
     except Exception as exc:
         raise HTTPException(400, str(exc))
+    executor.enqueue_removal(task_id)
     return {"ok": True}
 
 

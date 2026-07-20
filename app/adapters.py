@@ -22,6 +22,10 @@ class Adapter:
     async def open_cart(self, page):
         return
 
+    async def remove_from_cart(self, page, url):
+        """Remove o item do carrinho apos o envio. Melhor esforco."""
+        return
+
 
 class EbayAdapter(Adapter):
     name = "ebay"
@@ -87,6 +91,45 @@ class EbayAdapter(Adapter):
 
     async def open_cart(self, page):
         await page.goto("https://cart.ebay.com/", wait_until="domcontentloaded")
+
+    REMOVE_SELECTORS = [
+        "button:has-text('Remove')",
+        "a:has-text('Remove')",
+        "button:has-text('Remover')",
+        "a:has-text('Remover')",
+        "[data-testid='cart-remove']",
+    ]
+
+    async def remove_from_cart(self, page, url):
+        await page.goto("https://cart.ebay.com/", wait_until="domcontentloaded")
+        await page.wait_for_timeout(2000)
+        # 1) tenta remover o item exato, casando o id do produto (/itm/<id>) na linha do carrinho
+        m = re.search(r"/itm/(\d+)", url or "")
+        if m:
+            link = page.locator(f"a[href*='/itm/{m.group(1)}']").first
+            try:
+                if await link.count() and await link.is_visible(timeout=3000):
+                    row = link.locator("xpath=ancestor::*[.//button or .//a][1]")
+                    for sel in self.REMOVE_SELECTORS[:4]:
+                        try:
+                            await row.locator(sel).first.click(timeout=2500)
+                            await page.wait_for_timeout(1500)
+                            return
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+        # 2) fallback seguro: so remove automaticamente se houver um unico item no carrinho
+        buttons = page.locator(", ".join(self.REMOVE_SELECTORS[:4]))
+        try:
+            count = await buttons.count()
+        except Exception:
+            count = 0
+        if count == 1:
+            await buttons.first.click()
+            await page.wait_for_timeout(1500)
+            return
+        raise RuntimeError(f"botao de remover nao localizado com seguranca (controles no carrinho: {count})")
 
 
 class GenericAdapter(Adapter):
