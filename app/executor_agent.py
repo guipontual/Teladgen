@@ -12,6 +12,7 @@ from . import db
 from .adapters import NeedsStoreLogin, get_adapter
 
 PROFILE_DIR = db.DATA_DIR / "browser_profile"
+MAX_CART_RETRIES = 3  # tentativas automaticas quando o carrinho vem vazio
 
 
 class ExecutorAgent:
@@ -23,6 +24,7 @@ class ExecutorAgent:
         self._ctx = None
         self._loop_task = None
         self._to_remove = []  # task_ids cujo item deve sair do carrinho apos o envio
+        self._cart_attempts = {}  # task_id -> tentativas quando o carrinho veio vazio
 
     async def start(self):
         if self.running:
@@ -122,15 +124,27 @@ class ExecutorAgent:
             db.set_setting("store_needs_login", "0")  # abriu a loja logado
             # so envia se o produto estiver confirmado no carrinho
             if not await adapter.verify_cart(page, url):
+                attempts = self._cart_attempts.get(task_id, 0) + 1
+                if attempts < MAX_CART_RETRIES:
+                    self._cart_attempts[task_id] = attempts
+                    db.update_task(task_id, status="pending", error=None)
+                    db.log("warn", "executor", f"Tarefa {task_id}: carrinho vazio, refazendo automaticamente ({attempts}/{MAX_CART_RETRIES})")
+                    if page:
+                        await page.close()
+                        page = None
+                    await asyncio.sleep(3)
+                    return
+                self._cart_attempts.pop(task_id, None)
                 db.update_task(
                     task_id,
                     status="failed",
                     screenshot=shot,
                     store=adapter.name,
-                    error="Produto nao confirmado no carrinho (carrinho vazio?) - envio abortado. Use Refazer.",
+                    error=f"Produto nao confirmado no carrinho apos {MAX_CART_RETRIES} tentativas (carrinho vazio?). Use Refazer.",
                 )
-                db.log("warn", "executor", f"Tarefa {task_id}: carrinho sem o produto, envio abortado")
+                db.log("warn", "executor", f"Tarefa {task_id}: carrinho vazio apos {MAX_CART_RETRIES} tentativas, envio abortado")
                 return
+            self._cart_attempts.pop(task_id, None)
             db.update_task(task_id, status="awaiting_approval", screenshot=shot, store=adapter.name)
             db.log("info", "executor", f"Tarefa {task_id}: screenshot do carrinho pronto")
             if self.on_ready:
