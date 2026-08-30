@@ -37,3 +37,7 @@ tem as contas de Telegram e a senha da loja.
 ```bash
 python3 -m unittest discover -s tests -t .
 ```
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).
