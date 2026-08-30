@@ -4,15 +4,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import db
+from . import db, security
 from .executor_agent import ExecutorAgent
+from .security import UrlRejeitada
 from .telegram_agent import TelegramManager
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+MASCARA = "*****"
+MASCARADAS = ("store_password", "api_hash")
 
 mgr = TelegramManager()
 
@@ -78,6 +82,25 @@ async def lifespan(app):
 app = FastAPI(title="Teladgen", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def somente_origem_local(request: Request, call_next):
+    """Recusa requisicoes cujo `Host` nao e o console local.
+
+    O console nao tem login porque escuta so em 127.0.0.1 — mas "escutar no
+    loopback" nao impede um site que o usuario visite de falar com ele: basta
+    apontar o proprio dominio para 127.0.0.1 (DNS rebinding) e o navegador
+    trata a API como same-origin, com acesso total ao executor e as
+    credenciais. O `Host` e a unica parte do pedido que denuncia isso: uma
+    aba aberta em evil.com manda `Host: evil.com`, nunca `127.0.0.1:9000`.
+    """
+    if not security.host_permitido(request.headers.get("host")):
+        return JSONResponse(
+            {"detail": "Acesso permitido apenas pelo console local (http://127.0.0.1:9000)"},
+            status_code=403,
+        )
+    return await call_next(request)
+
+
 class SettingsBody(BaseModel):
     settings: dict
 
@@ -132,8 +155,12 @@ async def stats():
 @app.get("/api/settings")
 async def get_settings():
     settings = db.all_settings()
-    if settings.get("store_password"):
-        settings["store_password"] = "*****"
+    # `api_hash` e a credencial da app do Telegram e `store_password` a senha
+    # da loja: nenhuma das duas precisa voltar para a tela, que so mostra
+    # campos de senha. O POST trata "*****" como "nao mexer".
+    for chave in ("store_password", "api_hash"):
+        if settings.get(chave):
+            settings[chave] = MASCARA
     return settings
 
 
@@ -142,8 +169,8 @@ async def save_settings(body: SettingsBody):
     for key, value in body.settings.items():
         if key not in db.SETTING_KEYS:
             continue
-        if key == "store_password" and value == "*****":
-            continue  # placeholder, nao sobrescrever
+        if key in MASCARADAS and value == MASCARA:
+            continue  # placeholder devolvido pelo GET, nao sobrescrever
         db.set_setting(key, value)
     db.log("info", "app", "Configuracoes salvas")
     return {"ok": True}
@@ -273,8 +300,16 @@ async def tasks(limit: int = 100):
 
 @app.post("/api/tasks/test")
 async def test_task(body: TestBody):
-    task_id = db.create_task(url=body.url, final_url=body.url, store=None)
-    db.log("info", "app", f"Tarefa de teste {task_id} criada: {body.url[:100]}")
+    # A tarefa de teste desemboca no mesmo executor que navega com o perfil
+    # ja logado na loja. Sem validar aqui, `file:///...` viraria screenshot
+    # de arquivo local (servido logo abaixo por /screenshot) e qualquer host
+    # externo receberia os cookies de sessao da loja.
+    try:
+        url = security.validar_url_externa(body.url, db.allowed_domains())
+    except UrlRejeitada as exc:
+        raise HTTPException(400, str(exc))
+    task_id = db.create_task(url=url, final_url=url, store=None)
+    db.log("info", "app", f"Tarefa de teste {task_id} criada: {url[:100]}")
     return {"id": task_id}
 
 
@@ -317,8 +352,16 @@ async def logs(limit: int = 200):
 
 @app.post("/api/executor/open_browser")
 async def open_browser(body: BrowserBody):
+    # Mesma aba, mesmo perfil logado: a URL precisa passar pela allowlist
+    # antes de o navegador ir ate ela.
     try:
-        await executor.open_login_page(body.url or "https://www.ebay.com/signin/")
+        url = security.validar_url_externa(
+            body.url or "https://www.ebay.com/signin/", db.allowed_domains()
+        )
+    except UrlRejeitada as exc:
+        raise HTTPException(400, str(exc))
+    try:
+        await executor.open_login_page(url)
     except Exception as exc:
         raise HTTPException(400, str(exc))
     return {"ok": True}
