@@ -130,6 +130,15 @@ def set_setting(key, value):
         )
 
 
+def allowed_domains():
+    """A allowlist de dominios, ja desserializada. `[]` = sem restricao."""
+    try:
+        valor = json.loads(get_setting("allowed_domains") or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return valor if isinstance(valor, list) else []
+
+
 def all_settings():
     with _lock, _connect() as conn:
         rows = conn.execute("SELECT key, value FROM settings").fetchall()
@@ -204,7 +213,18 @@ def delete_account(account_id):
         conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
 
 
+TASK_COLUMNS = {
+    "chat_id", "chat_title", "message_id", "url", "final_url", "store",
+    "status", "error", "screenshot", "sent_at", "account_id",
+}
+
+
 def update_task(task_id, **fields):
+    # Os nomes de coluna entram na query por interpolacao (nao da para
+    # parametrizar identificador em SQL), entao a allowlist e o que impede
+    # uma chave vinda de fora de virar SQL — mesmo tratamento que
+    # `update_account` ja fazia.
+    fields = {k: v for k, v in fields.items() if k in TASK_COLUMNS}
     if not fields:
         return
     cols = ", ".join(f"{k} = ?" for k in fields)

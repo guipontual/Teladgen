@@ -14,9 +14,16 @@ from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
 from telethon.tl.types import MessageEntityTextUrl
 
-from . import db
+from . import db, security
 
 URL_RE = re.compile(r"https?://[^\s\]\)>\"']+")
+
+# Encurtadores/redirecionadores da propria loja. Um link assim e legitimo na
+# ENTRADA (e o formato que as pessoas colam no grupo) e some depois do
+# `_resolve`, que segue os redirects ate a pagina real. Se ele CONTINUA ali
+# depois da resolucao, a resolucao falhou — e mandar o Chromium logado seguir
+# essa cadeia e entregar a sessao da loja para onde o redirecionador apontar.
+REDIRECIONADORES = {"rover.ebay.com", "ebay.to"}
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"
@@ -153,6 +160,13 @@ class TelegramAgent:
         chat = await event.get_chat()
         chat_title = getattr(chat, "title", None) or "chat"
         for url in urls:
+            # A allowlist vale ANTES da requisicao: `_resolve` faz um GET real
+            # a partir da maquina do usuario, e quem escolhe a URL e quem
+            # postou no grupo. Checar so o destino final deixava qualquer
+            # pessoa do grupo disparar requisicoes para a LAN ou para o
+            # endpoint de metadados da nuvem.
+            if not self._entrada_aceitavel(url):
+                continue
             final = await self._resolve(url)
             if not self._allowed(final):
                 continue
@@ -199,12 +213,30 @@ class TelegramAgent:
         except Exception:
             return url
 
-    def _allowed(self, url):
-        domains = _json_list(db.get_setting("allowed_domains"))
-        if not domains:
+    def _entrada_aceitavel(self, url):
+        """Vale a pena gastar uma requisicao neste link?"""
+        try:
+            security.validar_url_externa(url, db.allowed_domains())
             return True
-        host = urlparse(url).netloc.lower().removeprefix("www.")
-        return any(host == d or host.endswith("." + d) for d in domains)
+        except security.UrlRejeitada as exc:
+            db.log("info", "telegram", f"Link ignorado ({exc}): {url[:80]}")
+            return False
+
+    def _allowed(self, url):
+        host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+        if host in REDIRECIONADORES:
+            db.log(
+                "warn",
+                "telegram",
+                f"Link continua em redirecionador apos a resolucao, ignorado: {url[:80]}",
+            )
+            return False
+        try:
+            security.validar_url_externa(url, db.allowed_domains())
+            return True
+        except security.UrlRejeitada as exc:
+            db.log("info", "telegram", f"Destino final recusado ({exc}): {url[:80]}")
+            return False
 
     # ---------- envio ----------
 
